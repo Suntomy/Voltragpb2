@@ -96,7 +96,7 @@
   /* Static reference data                                              */
   /* ------------------------------------------------------------------ */
   const BANKS = [
-    { name: "Global Pilgrim Bank", code: "999001", swift: "GPBKNGLA" },
+    { name: "Global Pilgrim Bank", code: "999", swift: "GPBKNGLA" },
     { name: "Access Bank", code: "044", swift: "ABNGNGLA" },
     { name: "Zenith Bank", code: "057", swift: "ZEIBNGLA" },
     { name: "Guaranty Trust Bank", code: "058", swift: "GTBINGLA" },
@@ -154,62 +154,62 @@
     const customers = [
       {
         id: "CUS-0001", firstName: "Olawale", lastName: "Abdul-ganiyu Adeshina", name: "Olawale Abdul-ganiyu Adeshina",
-        alias: "Adegan95", email: "adegan95@gmail.com", phone: "+2348033000100",
-        bvn: "22203477535", nin: "11223344556", password: "Adegan95@2026",
+        alias: "Adegan95", email: "adegan95@gmail.com", phone: "+2349030277275",
+        bvn: "22203477535", nin: "87142812384", password: "Adegan95@2026",
         type: "Individual", status: "active", tier: 3, role: "owner",
         kyc: { bvn: true, nin: true, phone: true, id: true }, activationPaid: true,
         address: "Global Pilgrim House, Victoria Island, Lagos", occupation: "Founder & Chairman",
         createdAt: iso(420 * DAY), avatar: "OA"
       },
       {
-        id: "CUS-1001", firstName: "Adewale", lastName: "Johnson", name: "Adewale Johnson",
-        email: "adewale.johnson@example.com", phone: "+2348031234567",
-        bvn: "22123456789", nin: "12345678901", password: "Customer@2026",
+        id: "CUS-1001", firstName: "Olawale", lastName: "Aseshina", name: "Olawale Adeshina",
+        email: "olawalzte@gmail.com", phone: "+2349030277275",
+        bvn: "22203477535", nin: "87142812384", password: "Customer@2026",
         type: "Individual", status: "active", tier: 3, role: "customer",
         kyc: { bvn: true, nin: true, phone: true, id: true }, activationPaid: true,
-        address: "12 Adeola Odeku Street, Victoria Island, Lagos", occupation: "Oil & Gas Consultant",
+        address: "12, Victoria Island, Lagos", occupation: "Oil & Gas Consultant",
         createdAt: iso(300 * DAY), avatar: "AJ"
       },
       {
-        id: "CUS-1002", firstName: "Chiamaka", lastName: "Okafor", name: "Chiamaka Okafor",
-        email: "chiamaka.okafor@example.com", phone: "+2348065554433",
-        bvn: "22876543210", nin: "98765432101", password: "Customer@2026",
+        id: "CUS-1002", firstName: "Olawale", lastName: "Adeshina", name: "Adeshina Olawale",
+        email: "olawalzte@gmail.com", phone: "+2347042714190",
+        bvn: "22203477535", nin: "87142812384", password: "Customer@2026",
         type: "Individual", status: "active", tier: 3, role: "customer",
         kyc: { bvn: true, nin: true, phone: true, id: false }, activationPaid: true,
-        address: "8 Gana Street, Maitama, Abuja", occupation: "Import & Export Merchant",
+        address: " Maitama, Abuja", occupation: "Import & Export Merchant",
         createdAt: iso(240 * DAY), avatar: "CO"
       },
       {
-        id: "CUS-1003", firstName: "Musa", lastName: "Ibrahim", name: "Musa Ibrahim",
-        email: "musa.ibrahim@example.com", phone: "+2348091112233",
-        bvn: "22998877665", nin: "45678912301", password: "Customer@2026",
+        id: "CUS-1003", firstName: "Ganiyu", lastName: "Adeshina", name: "Ganiyu Adeshina",
+        email: "olawalzte@gmail.com", phone: "+2349030277275",
+        bvn: "22203477535", nin: "87142812384", password: "Customer@2026",
         type: "Individual", status: "pending", tier: 1, role: "customer",
         kyc: { bvn: false, nin: false, phone: true, id: false }, activationPaid: false,
-        address: "44 Ahmadu Bello Way, Kaduna", occupation: "Agro Trader",
+        address: " Way, Kaduna", occupation: "Agro Trader",
         createdAt: iso(6 * DAY), avatar: "MI"
       },
       {
-        id: "CUS-1004", firstName: "Grace", lastName: "Adeyemi", name: "Grace Adeyemi",
-        email: "grace.adeyemi@example.com", phone: "+2347012223344",
+        id: "CUS-1004", firstName: "Ganiyu", lastName: "Adeshina", name: "Ganiyu Adeshina",
+        email: "olawalzte@gmail.com", phone: "+2347042714190",
         bvn: "22765432109", nin: "32109876541", password: "Customer@2026",
         type: "Individual", status: "active", tier: 2, role: "customer",
         kyc: { bvn: true, nin: true, phone: true, id: true }, activationPaid: true,
-        address: "27 Oba Akran Avenue, Ikeja, Lagos", occupation: "Pharmacist",
+        address: " Avenue, Ikeja, Lagos", occupation: "Pharmacist",
         createdAt: iso(180 * DAY), avatar: "GA"
       },
       {
         id: "CUS-1005", firstName: "Global", lastName: "Pilgrim Trading Ltd", name: "Global Pilgrim Trading Ltd",
-        email: "treasury@pilgrimtrading.example", phone: "+2347009990011",
-        bvn: "22001122334", nin: "55667788990", password: "Corporate@2026",
+        email: "treasury@pilgrimtrading.example", phone: "+2349030277275",
+        bvn: "22203477535", nin: "87142812384", password: "Corporate@2026",
         type: "Corporate", status: "active", tier: 3, role: "customer",
         kyc: { bvn: true, nin: true, phone: true, id: true }, activationPaid: true,
-        address: "Plot 5, Marina, Lagos Island, Lagos", occupation: "Commodity Trading",
+        address: ", Lagos Island, Lagos", occupation: "Commodity Trading",
         createdAt: iso(500 * DAY), avatar: "GP"
       },
       {
-        id: "CUS-1006", firstName: "Demo", lastName: "Customer", name: "Demo Customer",
-        email: "customer@pilgrim.bank", phone: "+2348000000001",
-        bvn: "22334455667", nin: "66778899001", password: "Pilgrim@2026",
+        id: "CUS-1006", firstName: "Ganiyu", lastName: "Adeshina", name: "Ganiyu Aseshina",
+        email: "customer@pilgrim.bank", phone: "+2349030277275",
+        bvn: "22203477535", nin: "87142812384;", password: "Pilgrim@2026",
         type: "Individual", status: "active", tier: 3, role: "customer",
         kyc: { bvn: true, nin: true, phone: true, id: true }, activationPaid: true,
         address: "1 Pilgrim Plaza, Lekki, Lagos", occupation: "Investor",
@@ -255,7 +255,7 @@
         customerId: "CUS-1006", accountId: accounts[13].id, direction: "out",
         amount: 250000, currency: "NGN", fee: 52.5, status: "successful",
         fromBank: "Global Pilgrim Bank", fromAccount: accounts[13].number,
-        toBank: "Zenith Bank", toAccount: "2087654321", toName: "Emeka Nwosu",
+        toBank: "Zenith Bank", toAccount: "2373187414", toName: "Olawale Adeshina",
         narration: "Personal payment", risk: "low", createdAt: iso(2 * DAY),
         maker: "CUS-1006", checker: "SYSTEM", sessionId: "NIP-" + Math.random().toString(36).slice(2, 12).toUpperCase()
       },
@@ -264,7 +264,7 @@
         customerId: "CUS-1002", accountId: accounts[5].id, direction: "in",
         amount: 1500000, currency: "NGN", fee: 0, status: "successful",
         fromBank: "Cash Deposit", fromAccount: "—", toBank: "Global Pilgrim Bank", toAccount: accounts[5].number,
-        toName: "Chiamaka Okafor", narration: "Cash deposit — Lagos HQ", risk: "low",
+        toName: "Olawale Adeshina", narration: "Cash deposit — Lagos HQ", risk: "low",
         createdAt: iso(1.6 * DAY), maker: "ADM-001", checker: "ADM-001", sessionId: "BR-" + Date.now()
       },
       {
@@ -272,7 +272,7 @@
         customerId: "CUS-1001", accountId: accounts[3].id, direction: "in",
         amount: 3200000, currency: "NGN", fee: 0, status: "pending",
         fromBank: "Global Pilgrim Bank", fromAccount: "999001", toBank: "Global Pilgrim Bank", toAccount: accounts[3].number,
-        toName: "Adewale Johnson", narration: "Salary credit — Q4 bonus", risk: "medium",
+        toName: "Adeshina Olawale Abdul-ganiyu", narration: "Salary credit — Q4 bonus", risk: "medium",
         createdAt: iso(0.4 * DAY), maker: "ADM-001", checker: null, sessionId: "ADM-" + Date.now()
       },
       {
@@ -280,7 +280,7 @@
         customerId: "CUS-1006", accountId: accounts[13].id, direction: "out",
         amount: 180000, currency: "NGN", fee: 0, status: "successful",
         fromBank: "Global Pilgrim Bank", fromAccount: accounts[13].number,
-        toBank: "Global Pilgrim Bank", toAccount: accounts[3].number, toName: "Adewale Johnson",
+        toBank: "Global Pilgrim Bank", toAccount: accounts[3].number, toName: "Adeshina Olawale",
         narration: "Contract settlement", risk: "low", createdAt: iso(0.9 * DAY),
         maker: "CUS-1006", checker: "SYSTEM", sessionId: "INT-" + Date.now()
       },
@@ -307,7 +307,7 @@
         customerId: "CUS-1003", accountId: accounts[7].id, direction: "in",
         amount: 250000, currency: "NGN", fee: 0, status: "pending",
         fromBank: "Global Pilgrim Bank", fromAccount: "999001", toBank: "Global Pilgrim Bank", toAccount: accounts[7].number,
-        toName: "Musa Ibrahim", narration: "Account activation credit", risk: "high",
+        toName: "Olawale Adeshina", narration: "Account activation credit", risk: "high",
         createdAt: iso(0.2 * DAY), maker: "ADM-001", checker: null, sessionId: "ADM-" + Date.now()
       },
       {
@@ -315,7 +315,7 @@
         customerId: "CUS-1001", accountId: accounts[3].id, direction: "out",
         amount: 890000, currency: "NGN", fee: 52.5, status: "failed",
         fromBank: "Global Pilgrim Bank", fromAccount: accounts[3].number,
-        toBank: "Access Bank", toAccount: "0123456789", toName: "Customer One",
+        toBank: "Zenith Bank", toAccount: "2373187414", toName: "Customer One",
         narration: "Vendor payment", risk: "medium", createdAt: iso(4 * DAY),
         maker: "CUS-1001", checker: "SYSTEM", sessionId: "NIP-" + Date.now()
       }
@@ -389,8 +389,8 @@
     ];
 
     const cards = [
-      { id: "CRD-1001", customerId: "CUS-1006", brand: "Visa", type: "Virtual Debit", currency: "USD", number: "4539 1182 7740 5521", cvv: "418", expiry: "09/29", bin: "453911", serial: "4G-001", status: "active", balance: 12500, createdAt: iso(60 * DAY) },
-      { id: "CRD-1002", customerId: "CUS-1006", brand: "Mastercard", type: "Virtual Debit", currency: "NGN", number: "5412 7730 1184 9022", cvv: "772", expiry: "11/28", bin: "541277", serial: "5G-001", status: "active", balance: 850000, createdAt: iso(45 * DAY) },
+      { id: "CRD-1001", customerId: "CUS-1006", brand: "Visa", type: "Virtual Debit", currency: "USD", number: "4682 1903 0334 2014", cvv: "353", expiry: "03/28", bin: "453911", serial: "4G-001", status: "active", "SCM-6158-0225", name: "Adeshina Olawale Ganiyu", balance: 12500, createdAt: iso(10000 * DAY) },
+      { id: "CRD-1002", customerId: "CUS-1006", brand: "Mastercard", type: "Virtual Debit", currency: "NGN", number: "5199 1111 2368 4768", cvv: "850", expiry: "05/28", bin: "541277", serial: "5G-001", status: "active", name: "Adeshina Olawale Ganiyu", ICA:"13328", balance: 850000, "SCM-6130-0125", createdAt: iso(45 * DAY) },
       { id: "CRD-1003", customerId: "CUS-1001", brand: "Verve", type: "Virtual Debit", currency: "NGN", number: "5061 9922 4471 0083", cvv: "305", expiry: "03/29", bin: "506199", serial: "3G-001", status: "active", balance: 240000, createdAt: iso(30 * DAY) }
     ];
 
@@ -417,7 +417,7 @@
       { id: "AUD-001", actor: "ADM-001", action: "LOGIN", detail: "Administrator signed in from Lagos, NG · 102.89.44.12", at: iso(0.02 * DAY), ip: "102.89.44.12" },
       { id: "AUD-002", actor: "ADM-001", action: "CREDIT_INITIATED", detail: "Credit of ₦3,200,000 initiated for Adewale Johnson — pending checker", at: iso(0.4 * DAY), ip: "102.89.44.12" },
       { id: "AUD-003", actor: "SYSTEM", action: "FRAUD_ALERT", detail: "Velocity rule triggered on account 0100000013 — 4 outbound transfers in 10 minutes", at: iso(0.6 * DAY), ip: "internal" },
-      { id: "AUD-004", actor: "ADM-001", action: "KYC_VERIFIED", detail: "BVN and NIN verified for Chiamaka Okafor", at: iso(1.4 * DAY), ip: "102.89.44.12" },
+      { id: "AUD-004", actor: "ADM-001", action: "KYC_VERIFIED", detail: "BVN and NIN verified for OLAWALE ABDUL-GANIYU ADESHINA", at: iso(1.4 * DAY), ip: "102.89.44.12" },
       { id: "AUD-005", actor: "SYSTEM", action: "SETTLEMENT", detail: "NIP net settlement cycle completed — 3 institutions, ₦8,420,000 cleared", at: iso(1.8 * DAY), ip: "internal" }
     ];
 

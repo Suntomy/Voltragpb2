@@ -2144,7 +2144,7 @@ app.use(express.json({
 
 app.use("/api/gpb", gpbPayments.router);
 
-// Example health check
+//  health check
 app.get("/api/health", async (req, res) => {
   res.json({
     success: true,

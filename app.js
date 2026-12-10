@@ -1394,7 +1394,1226 @@
         else if ($("#authModal").classList.contains("open")) closeAuth();
       }
     });
+     {
+        
+const express = require("express");
+const crypto = require("crypto");
 
+function createCustomerApi({ pool, requireAuth }) {
+  if (!pool || !requireAuth) {
+    throw new Error("PostgreSQL pool and authentication middleware are required");
+  }
+
+  const router = express.Router();
+
+  const ALLOWED_PROVIDERS = new Set(
+    (process.env.GPB_PAYMENT_PROVIDERS ||
+      "opay,palmpay,moniepoint,minipay")
+      .split(",")
+      .map(value => value.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const getCustomerId = req =>
+    req.user?.customerId || req.user?.customer_id || req.user?.sub;
+
+  const makeReference = () =>
+    "GPB-" +
+    Date.now().toString(36).toUpperCase() +
+    "-" +
+    crypto.randomBytes(5).toString("hex").toUpperCase();
+
+  const asyncRoute = handler => (req, res, next) =>
+    Promise.resolve(handler(req, res, next)).catch(next);
+
+  // 1. GET /api/auth/session
+  // Confirms that the existing authentication middleware accepted the token.
+  router.get("/auth/session", requireAuth, (req, res) => {
+    const customerId = getCustomerId(req);
+
+    if (!customerId) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid customer session"
+      });
+    }
+
+    res.json({
+      success: true,
+      authenticated: true,
+      customer: {
+        id: customerId,
+        email: req.user.email || null
+      }
+    });
+  });
+
+  // 2. GET /api/customer/accounts
+  router.get(
+    "/customer/accounts",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const customerId = getCustomerId(req);
+
+      const result = await pool.query(
+        `SELECT
+           id,
+           account_number,
+           account_name,
+           account_type,
+           currency,
+           balance_minor,
+           status
+         FROM accounts
+         WHERE customer_id = $1
+         ORDER BY created_at ASC`,
+        [customerId]
+      );
+
+      res.json({
+        success: true,
+        accounts: result.rows.map(account => ({
+          ...account,
+          account_number: account.account_number
+            ? String(account.account_number)
+            : null,
+          balance_minor: Number(account.balance_minor)
+        }))
+      });
+    })
+  );
+
+  // 3. GET /api/customer/dashboard
+  router.get(
+    "/customer/dashboard",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const customerId = getCustomerId(req);
+
+      const result = await pool.query(
+        `SELECT
+           COUNT(*)::int AS account_count,
+           COALESCE(SUM(balance_minor), 0) AS total_balance_minor
+         FROM accounts
+         WHERE customer_id = $1
+           AND status = 'active'`,
+        [customerId]
+      );
+
+      const transactions = await pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE status = 'completed')::int
+             AS completed_count,
+           COUNT(*) FILTER (WHERE status = 'pending')::int
+             AS pending_count
+         FROM payment_transactions
+         WHERE customer_id = $1`,
+        [customerId]
+      );
+
+      res.json({
+        success: true,
+        dashboard: {
+          account_count: result.rows[0].account_count,
+          total_balance_minor: Number(
+            result.rows[0].total_balance_minor
+          ),
+          completed_transactions:
+            transactions.rows[0].completed_count,
+          pending_transactions:
+            transactions.rows[0].pending_count
+        }
+      });
+    })
+  );
+
+  // 4. GET /api/customer/transactions
+  router.get(
+    "/customer/transactions",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const customerId = getCustomerId(req);
+
+      const limit = Math.min(
+        Math.max(parseInt(req.query.limit, 10) || 20, 1),
+        100
+      );
+
+      const offset = Math.max(
+        parseInt(req.query.offset, 10) || 0,
+        0
+      );
+
+      const result = await pool.query(
+        `SELECT
+           id,
+           account_id,
+           provider,
+           reference,
+           provider_reference,
+           type,
+           status,
+           amount_minor,
+           currency,
+           created_at
+         FROM payment_transactions
+         WHERE customer_id = $1
+         ORDER BY created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [customerId, limit, offset]
+      );
+
+      res.json({
+        success: true,
+        limit,
+        offset,
+        transactions: result.rows.map(tx => ({
+          ...tx,
+          amount_minor: Number(tx.amount_minor)
+        }))
+      });
+    })
+  );
+
+  // 5. POST /api/customer/deposit-intents
+  // Generates a payment reference. It does NOT credit the account.
+  router.post(
+    "/customer/deposit-intents",
+    requireAuth,
+    asyncRoute(async (req, res) => {
+      const customerId = getCustomerId(req);
+      const {
+        account_id,
+        amount_minor,
+        currency = "NGN",
+        provider
+      } = req.body || {};
+
+      const amount = Number(amount_minor);
+      const selectedProvider = String(provider || "").toLowerCase();
+      const selectedCurrency = String(currency).toUpperCase();
+
+      if (!account_id || !Number.isSafeInteger(amount) || amount <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid account_id and positive amount_minor are required"
+        });
+      }
+
+      if (!ALLOWED_PROVIDERS.has(selectedProvider)) {
+        return res.status(400).json({
+          success: false,
+          message: "Unsupported payment provider"
+        });
+      }
+
+      if (!/^[A-Z]{3}$/.test(selectedCurrency)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid currency"
+        });
+      }
+
+      // Confirm that this account belongs to the logged-in customer.
+      const account = await pool.query(
+        `SELECT id, currency, status
+         FROM accounts
+         WHERE id = $1 AND customer_id = $2
+         LIMIT 1`,
+        [account_id, customerId]
+      );
+
+      if (!account.rowCount) {
+        return res.status(404).json({
+          success: false,
+          message: "Account not found"
+        });
+      }
+
+      if (account.rows[0].status !== "active") {
+        return res.status(403).json({
+          success: false,
+          message: "This account is not active"
+        });
+      }
+
+      if (account.rows[0].currency !== selectedCurrency) {
+        return res.status(400).json({
+          success: false,
+          message: "Deposit currency does not match account currency"
+        });
+      }
+
+      const reference = makeReference();
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+      const inserted = await pool.query(
+        `INSERT INTO deposit_intents
+          (customer_id, account_id, provider, reference,
+           amount_minor, currency, status, expires_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, NOW())
+         RETURNING id, reference, provider, amount_minor,
+                   currency, status, expires_at`,
+        [
+          customerId,
+          account_id,
+          selectedProvider,
+          reference,
+          amount,
+          selectedCurrency,
+          expiresAt
+        ]
+      );
+
+      const intent = inserted.rows[0];
+
+      res.status(201).json({
+        success: true,
+        message: "Deposit reference created. Payment is not yet confirmed.",
+        deposit: {
+          id: intent.id,
+          reference: intent.reference,
+          provider: intent.provider,
+          amount_minor: Number(intent.amount_minor),
+          currency: intent.currency,
+          status: intent.status,
+          expires_at: intent.expires_at
+        }
+      });
+    })
+  );
+
+  // 6. GET /api/health
+  // Public availability check. Does not reveal database credentials.
+  router.get(
+    "/health",
+    asyncRoute(async (req, res) => {
+      await pool.query("SELECT 1");
+
+      res.json({
+        success: true,
+        service: "Global Pilgrim Bank Universal Payments",
+        status: "available",
+        database: "connected",
+        timestamp: new Date().toISOString()
+      });
+    })
+  );
+
+  return router;
+}
+
+module.exports = createCustomerApi;
+     }
+     
+     {
+        
+const express = require("express");
+const { Pool } = require("pg");
+
+const createCustomerApi = require("./customer-api");
+const requireAuth = require("./middleware/requireAuth");
+
+const app = express();
+
+app.use(express.json({ limit: "1mb" }));
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.NODE_ENV === "production"
+    ? { rejectUnauthorized: true }
+    : false
+});
+
+// Customer dashboard and payment APIs
+app.use(
+  "/api",
+  createCustomerApi({
+    pool,
+    requireAuth
+  })
+);
+
+// Keep your existing verified payment webhook mounted too.
+// Example:
+// app.use("/api/webhooks", webhookRouter);
+
+// Do not let errors expose database details or secrets.
+app.use((err, req, res, next) => {
+  console.error("GPB API error:", err.message);
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.status ? err.message : "Internal server error"
+  });
+});
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+  console.log(`GPB API listening on port ${PORT}`);
+});
+   }
+   {
+      
+"use strict";
+
+const express = require("express");
+const crypto = require("crypto");
+
+const router = express.Router();
+
+/* ==========================================
+   GLOBAL PILGRIM BANK CONFIGURATION
+========================================== */
+
+const GPB = Object.freeze({
+  bankName: "Global Pilgrim Bank",
+  bankCode: "999",
+  integrationIP: "102.114.180.191",
+  transferWebhook: "/api/gpb/webhooks/transfer"
+});
+
+/* ==========================================
+   BANK DIRECTORY
+   Codes supplied for GPB configuration.
+   Verify NIP codes before enabling transfers.
+========================================== */
+
+const BANKS = [
+  ["Access Bank", "Commercial", "044"],
+  ["Access Bank (Diamond)", "Commercial", "063"],
+  ["Alpha Morgan Bank", "Commercial", "000041"],
+  ["Citibank Nigeria", "Commercial", "023"],
+  ["Ecobank Nigeria", "Commercial", "050"],
+  ["Fidelity Bank", "Commercial", "070"],
+  ["First Bank of Nigeria", "Commercial", "011"],
+  ["FCMB", "Commercial", "214"],
+  ["Globus Bank", "Commercial", "00103"],
+  ["GTBank", "Commercial", "058"],
+  ["Keystone Bank", "Commercial", "082"],
+  ["Nova Commercial Bank", "Commercial", "000037"],
+  ["Global Pilgrim Bank", "Commercial", "999"],
+  ["Optimus Bank", "Commercial", "000036"],
+  ["Parallex Bank", "Commercial", "104"],
+  ["Polaris Bank", "Commercial", "076"],
+  ["PremiumTrust Bank", "Commercial", "105"],
+  ["Providus Bank", "Commercial", "101"],
+  ["Signature Bank", "Commercial", "106"],
+  ["Stanbic IBTC Bank", "Commercial", "221"],
+  ["Standard Chartered Bank", "Commercial", "068"],
+  ["Sterling Bank", "Commercial", "232"],
+  ["SunTrust Bank", "Commercial", "100"],
+  ["Titan Trust Bank", "Commercial", "102"],
+  ["Union Bank of Nigeria", "Commercial", "032"],
+  ["UBA", "Commercial", "033"],
+  ["Unity Bank", "Commercial", "215"],
+  ["Wema Bank", "Commercial", "035"],
+  ["Zenith Bank", "Commercial", "057"],
+
+  ["Jaiz Bank", "Non-Interest", "301"],
+  ["Lotus Bank", "Non-Interest", "303"],
+  ["TAJBank", "Non-Interest", "302"],
+  ["The Alternative Bank", "Non-Interest", "000039"],
+
+  ["Coronation Merchant Bank", "Merchant", "559"],
+  ["FSDH Merchant Bank", "Merchant", "501"],
+  ["Greenwich Merchant Bank", "Merchant", "562"],
+  ["Rand Merchant Bank", "Merchant", "502"],
+
+  ["9PSB", "PSB", "120001"],
+  ["Hope PSBank", "PSB", "120002"],
+  ["MoMo Payment Service Bank", "PSB", "120003"],
+  ["MoneyMaster PSB", "PSB", "120005"],
+  ["SmartCash PSB", "PSB", "120004"],
+
+  ["AB Microfinance Bank", "Microfinance", "090270"],
+  ["Accion Microfinance Bank", "Microfinance", "090134"],
+  ["Advans La Fayette MFB", "Microfinance", "090155"],
+  ["Baobab Microfinance Bank", "Microfinance", "090136"],
+  ["Carbon Microfinance Bank", "Microfinance", "565"],
+  ["Eyowo Microfinance Bank", "Microfinance", "50126"],
+  ["FairMoney Microfinance Bank", "Microfinance", "51318"],
+  ["FINCA Microfinance Bank", "Microfinance", "090400"],
+  ["Hasal Microfinance Bank", "Microfinance", "090121"],
+  ["Kuda Microfinance Bank", "Microfinance", "50211"],
+  ["LAPO Microfinance Bank", "Microfinance", "090177"],
+  ["MintFinex MFB", "Microfinance", "50304"],
+  ["Moniepoint Microfinance Bank", "Microfinance", "50515"],
+  ["Nomba MFB", "Microfinance", "090645"],
+  ["OPay Digital Services", "Microfinance / MMO", "999992"],
+  ["Paga", "MMO", "100002"],
+  ["PalmPay", "Microfinance / MMO", "999991"],
+  ["Rubies Microfinance Bank", "Microfinance", "090175"],
+  ["Sparkle Microfinance Bank", "Microfinance", "51310"],
+  ["Stellas Microfinance Bank", "Microfinance", "090262"],
+  ["VFD Microfinance Bank", "Microfinance", "566"]
+].map(([name, category, nipCode]) => ({
+  name,
+  category,
+  nipCode,
+  gpbIntegrationIP: GPB.integrationIP,
+  transferWebhook: GPB.transferWebhook,
+
+  // Keep disabled until the bank/network connection is approved.
+  transferEnabled: false
+}));
+
+/* ==========================================
+   PAYMENT RAIL CONFIGURATION
+========================================== */
+
+const PAYMENT_RAILS = {
+  title: "Global Pilgrim Bank Payment Rails",
+
+  monnify: {
+    name: "Monnify sandbox",
+    status: "sandbox_configured",
+    contractName: "Default Contract",
+    contractCode: "6931063816",
+    walletAccount: "3855158987",
+    environment: "https://sandbox.monnify.com",
+
+    channels: [
+      "CARD",
+      "USSD",
+      "DIRECT DEBIT",
+      "ACCOUNT TRANSFER",
+      "CASH",
+      "PHONE NUMBER"
+    ],
+
+    liveEnabled: false
+  },
+
+  providers: {
+    monnify: "/api/webhooks/monnify",
+    paystack: "/api/webhooks/paystack",
+    flutterwave: "/api/webhooks/flutterwave",
+    nibss: "/api/webhooks/nibss"
+  },
+
+  gpbWebhooks: {
+    transfer: "/api/gpb/webhooks/transfer",
+    deposit: "/api/gpb/webhooks/deposit",
+    withdrawal: "/api/gpb/webhooks/withdrawal",
+    status: "/api/gpb/webhooks/status",
+    logs: "/api/gpb/webhooks/logs"
+  }
+};
+
+/* ==========================================
+   BANK DIRECTORY API
+========================================== */
+
+// List banks
+router.get("/banks", (req, res) => {
+  const search = String(req.query.search || "").toLowerCase();
+
+  const results = BANKS.filter(bank =>
+    bank.name.toLowerCase().includes(search) ||
+    bank.nipCode.includes(search) ||
+    bank.category.toLowerCase().includes(search)
+  );
+
+  res.json({
+    success: true,
+    gpb: GPB,
+    count: results.length,
+    banks: results
+  });
+});
+
+// Find bank by code
+router.get("/banks/:nipCode", (req, res) => {
+  const bank = BANKS.find(
+    item => item.nipCode === req.params.nipCode
+  );
+
+  if (!bank) {
+    return res.status(404).json({
+      success: false,
+      message: "Bank not found"
+    });
+  }
+
+  res.json({ success: true, bank });
+});
+
+/* ==========================================
+   PAYMENT RAILS API
+========================================== */
+
+router.get("/payment-rails", (req, res) => {
+  res.json({
+    success: true,
+    gpb: GPB,
+    paymentRails: PAYMENT_RAILS
+  });
+});
+
+/* ==========================================
+   WEBHOOK SECURITY
+========================================== */
+
+function verifyGPBSignature(req) {
+  const secret = process.env.GPB_WEBHOOK_SECRET;
+  const signature = req.headers["x-gpb-signature"];
+
+  if (!secret || !signature || !req.rawBody) {
+    return false;
+  }
+
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(req.rawBody)
+    .digest("hex");
+
+  const received = String(signature).replace(/^sha256=/i, "");
+
+  const expectedBuffer = Buffer.from(expected, "hex");
+  const receivedBuffer = Buffer.from(received, "hex");
+
+  return expectedBuffer.length === receivedBuffer.length &&
+    expectedBuffer.length > 0 &&
+    crypto.timingSafeEqual(expectedBuffer, receivedBuffer);
+}
+
+/* ==========================================
+   GPB TRANSFER WEBHOOK
+   Shared endpoint for authorised bank connectors.
+========================================== */
+
+router.post("/webhooks/transfer", async (req, res) => {
+  if (!verifyGPBSignature(req)) {
+    return res.status(401).json({
+      success: false,
+      message: "Invalid GPB webhook signature"
+    });
+  }
+
+  const {
+    event_id,
+    bank_code,
+    reference,
+    status,
+    provider_reference
+  } = req.body || {};
+
+  if (!event_id || !bank_code || !reference ||
+      !["successful", "failed", "pending", "reversed"].includes(status)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid transfer notification"
+    });
+  }
+
+  const bank = BANKS.find(item => item.nipCode === String(bank_code));
+
+  if (!bank) {
+    return res.status(400).json({
+      success: false,
+      message: "Unknown bank code"
+    });
+  }
+
+  // Pass verified events to the GPB transaction processor.
+  // That processor must enforce event idempotency and update
+  // the double-entry ledger inside a database transaction.
+  if (typeof req.app.locals.processGPBTransferEvent !== "function") {
+    return res.status(503).json({
+      success: false,
+      message: "GPB transfer event processor is not configured"
+    });
+  }
+
+  try {
+    await req.app.locals.processGPBTransferEvent({
+      eventId: String(event_id),
+      bankCode: bank.nipCode,
+      bankName: bank.name,
+      reference: String(reference),
+      status,
+      providerReference: provider_reference || null
+    });
+
+    return res.json({
+      success: true,
+      message: "Transfer event accepted",
+      bank: bank.name,
+      reference,
+      status
+    });
+  } catch (error) {
+    console.error("GPB transfer event error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Transfer event processing failed"
+    });
+  }
+});
+
+/* ==========================================
+   OTHER GPB WEBHOOK ROUTES
+   Must be connected to verified event handlers.
+========================================== */
+
+for (const type of ["deposit", "withdrawal", "status"]) {
+  router.post(`/webhooks/${type}`, async (req, res) => {
+    if (!verifyGPBSignature(req)) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid GPB signature"
+      });
+    }
+
+    const handler = req.app.locals[`processGPB${type[0].toUpperCase()}${type.slice(1)}Event`];
+
+    if (typeof handler !== "function") {
+      return res.status(503).json({
+        success: false,
+        message: `${type} processor is not configured`
+      });
+    }
+
+    try {
+      await handler(req.body);
+
+      res.status(202).json({
+        success: true,
+        message: `${type} event accepted`
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: "Event processing failed"
+      });
+    }
+  });
+}
+
+/* ==========================================
+   WEBHOOK LOGS
+   Protect this endpoint with admin authentication.
+========================================== */
+
+router.get("/webhooks/logs", (req, res) => {
+  if (typeof req.app.locals.requireGPBAdmin !== "function") {
+    return res.status(503).json({
+      success: false,
+      message: "Admin authentication is not configured"
+    });
+  }
+
+  req.app.locals.requireGPBAdmin(req, res, () => {
+    if (typeof req.app.locals.getGPBWebhookLogs !== "function") {
+      return res.status(503).json({
+        success: false,
+        message: "Webhook log service is not configured"
+      });
+    }
+
+    return Promise.resolve(req.app.locals.getGPBWebhookLogs())
+      .then(logs => res.json({ success: true, logs }))
+      .catch(() => res.status(500).json({
+        success: false,
+        message: "Unable to retrieve webhook logs"
+      }));
+  });
+});
+
+module.exports = {
+  router,
+  BANKS,
+  GPB,
+  PAYMENT_RAILS
+};
+      {
+         
+const express = require("express");
+const gpbPayments = require("./gpb-universal-payment-rails");
+
+const app = express();
+
+app.use(express.json({
+  verify: (req, res, buffer) => {
+    req.rawBody = Buffer.from(buffer);
+  }
+}));
+
+app.use("/api/gpb", gpbPayments.router);
+
+// Example health check
+app.get("/api/health", async (req, res) => {
+  res.json({
+    success: true,
+    service: "Global Pilgrim Bank",
+    status: "available",
+    bankCode: gpbPayments.GPB.bankCode
+  });
+});
+
+app.listen(process.env.PORT || 3000, () => {
+  console.log("GPB Universal Payments API started");
+});
+      }
+      {
+         const chokidar = require('chokidar');
+const fs = require('fs').promises;
+const path = require('path');
+const { ESLint } = require('eslint');
+const prettier = require('prettier');
+const stylelint = require('stylelint');
+const { HTMLHint } = require('htmlhint');
+
+const WATCH_DIR = './'; // Folder to watch
+const IGNORED = /(^|[\/\\])\..|node_modules|console\.ninja\.js/;
+
+// Initialize ESLint with auto-fix enabled
+const eslint = new ESLint({
+  fix: true,
+  overrideConfig: {
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    },
+    rules: {
+      'no-unused-vars': 'warn',
+      'no-undef': 'warn',
+      'semi': ['error', 'always'],
+      'quotes': ['error', 'single'],
+      'no-extra-semi': 'error',
+    },
+  },
+});
+
+// Helper: Auto-close basic unclosed HTML tags & format
+async function healHTML(filePath, content) {
+  let fixed = content;
+
+  // 1. Report structural HTML errors
+  const messages = HTMLHint.verify(fixed, {
+    'tag-pair': true,
+    'attr-value-double-quotes': true,
+    'id-unique': true,
+    'src-not-empty': true,
+  });
+
+  if (messages.length > 0) {
+    console.warn(`⚠️ [HTML Issues in ${path.basename(filePath)}]:`);
+    messages.forEach((m) => console.warn(`   Line ${m.line}: ${m.message}`));
+  }
+
+  // 2. Auto-format and fix self-closing/indentation via Prettier
+  try {
+    fixed = await prettier.format(fixed, { parser: 'html' });
+  } catch (err) {
+    console.error(`❌ [HTML Syntax Error] Cannot auto-format ${filePath}: ${err.message}`);
+  }
+  return fixed;
+}
+
+// Helper: Auto-fix CSS rules & formatting
+async function healCSS(filePath, content) {
+  let fixed = content;
+  try {
+    const result = await stylelint.lint({
+      code: fixed,
+      fix: true,
+      config: {
+        extends: 'stylelint-config-standard',
+      },
+    });
+    if (result.code) fixed = result.code;
+    fixed = await prettier.format(fixed, { parser: 'css' });
+  } catch (err) {
+    console.error(`❌ [CSS Error] ${filePath}: ${err.message}`);
+  }
+  return fixed;
+}
+
+// Helper: Auto-fix JS syntax, semicolons, quotes & formatting
+async function healJS(filePath, content) {
+  let fixed = content;
+  try {
+    const results = await eslint.lintText(fixed, { filePath });
+    await ESLint.outputFixes(results);
+
+    if (results[0]?.output) {
+      fixed = results[0].output;
+    }
+
+    // Log any unfixable runtime/logic warnings
+    results[0]?.messages.forEach((msg) => {
+      if (!msg.fix) {
+        console.warn(`⚠️ [JS Warning] ${path.basename(filePath)}:${msg.line} -> ${msg.message}`);
+      }
+    });
+
+    fixed = await prettier.format(fixed, { parser: 'babel' });
+  } catch (err) {
+    console.error(`❌ [JS Syntax Error] ${filePath}: ${err.message}`);
+  }
+  return fixed;
+}
+
+// Main healing pipeline
+const processing = new Set();
+
+async function inspectAndHeal(filePath) {
+  if (processing.has(filePath)) return;
+  processing.add(filePath);
+
+  try {
+    const ext = path.extname(filePath).toLowerCase();
+    if (!['.js', '.html', '.css'].includes(ext)) return;
+
+    const original = await fs.readFile(filePath, 'utf8');
+    let healed = original;
+
+    if (ext === '.js') healed = await healJS(filePath, original);
+    if (ext === '.css') healed = await healCSS(filePath, original);
+    if (ext === '.html') healed = await healHTML(filePath, original);
+
+    if (healed && healed !== original) {
+      await fs.writeFile(filePath, healed, 'utf8');
+      console.log(`🥷 [Console Ninja Fixed]: ${filePath} at ${new Date().toLocaleTimeString()}`);
+    }
+  } catch (err) {
+    console.error(`🔥 [Ninja Crash Guard] Error on ${filePath}:`, err.message);
+  } finally {
+    // Prevent infinite write-trigger loops
+    setTimeout(() => processing.delete(filePath), 500);
+  }
+}
+
+// Start 24/7 Watcher
+console.log('🥷 Console Ninja Bot is active — watching HTML, CSS, and JS 24/7...');
+
+const watcher = chokidar.watch(WATCH_DIR, {
+  ignored: IGNORED,
+  persistent: true,
+  ignoreInitial: false,
+});
+
+watcher
+  .on('add', (filePath) => inspectAndHeal(filePath))
+  .on('change', (filePath) => inspectAndHeal(filePath))
+  .on('error', (error) => console.error(`Watcher error: ${error}`));
+
+// Keep process alive indefinitely against unhandled exceptions
+process.on('uncaughtException', (err) => {
+  console.error('🛡️ [Recovered from Uncaught Exception]:', err.message);
+});
+      }
+      {
+         const chokidar = require('chokidar');
+const fs = require('fs').promises;
+const path = require('path');
+const { ESLint } = require('eslint');
+const prettier = require('prettier');
+const simpleImportSort = require('eslint-plugin-simple-import-sort');
+
+const WATCH_DIR = './';
+const IGNORED = /(^|[\/\\])\..|node_modules|auto-arrange\.js|console\.ninja\.js/;
+
+// ESLint configured specifically to sort imports & exports automatically
+const eslint = new ESLint({
+  fix: true,
+  overrideConfig: {
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+    },
+    plugins: {
+      'simple-import-sort': simpleImportSort,
+    },
+    rules: {
+      'simple-import-sort/imports': 'error',
+      'simple-import-sort/exports': 'error',
+      'no-multiple-empty-lines': ['error', { max: 1, maxEOF: 0 }],
+      'padding-line-between-statements': [
+        'error',
+        { blankLine: 'always', prev: '*', next: 'function' },
+        { blankLine: 'always', prev: 'function', next: '*' },
+        { blankLine: 'always', prev: ['const', 'let', 'var'], next: 'export' },
+      ],
+    },
+  },
+});
+
+// Helper: Organizes CommonJS require() statements cleanly at the top
+function arrangeCommonJSRequires(code) {
+  const lines = code.split('\n');
+  const requires = [];
+  const otherLines = [];
+
+  for (const line of lines) {
+    if (/^\s*(const|let|var)\s+.*=\s*require\(['"].*['"]\);?\s*$/.test(line)) {
+      requires.push(line.trim());
+    } else {
+      otherLines.push(line);
+    }
+  }
+
+  if (requires.length === 0) return code;
+
+  // Sort require statements alphabetically by package name
+  requires.sort((a, b) => a.localeCompare(b));
+
+  return `${requires.join('\n')}\n\n${otherLines.join('\n').trimStart()}`;
+}
+
+const processing = new Set();
+
+async function autoArrangeJS(filePath) {
+  if (processing.has(filePath)) return;
+  processing.add(filePath);
+
+  try {
+    const original = await fs.readFile(filePath, 'utf8');
+    let arranged = original;
+
+    // Step 1: Move & sort CommonJS require() blocks to the top
+    arranged = arrangeCommonJSRequires(arranged);
+
+    // Step 2: Sort ES module imports/exports & enforce clean spacing
+    const results = await eslint.lintText(arranged, { filePath });
+    if (results[0]?.output) {
+      arranged = results[0].output;
+    }
+
+    // Step 3: Beautify indentation, spacing, and brackets with Prettier
+    arranged = await prettier.format(arranged, {
+      parser: 'babel',
+      semi: true,
+      singleQuote: true,
+      tabWidth: 2,
+      trailingComma: 'es5',
+      printWidth: 90,
+    });
+
+    if (arranged !== original) {
+      await fs.writeFile(filePath, arranged, 'utf8');
+      console.log(`🤖 [Auto-Arranged]: ${path.basename(filePath)} (${new Date().toLocaleTimeString()})`);
+    }
+  } catch (err) {
+    console.error(`⚠️ [Skipped ${path.basename(filePath)}]: Fix syntax error first -> ${err.message.split('\n')[0]}`);
+  } finally {
+    setTimeout(() => processing.delete(filePath), 500);
+  }
+}
+
+console.log('🤖 JS Auto-Arrange Robot running 24/7 — watching all .js files...');
+
+chokidar
+  .watch(WATCH_DIR, { ignored: IGNORED, persistent: true })
+  .on('add', (file) => file.endsWith('.js') && autoArrangeJS(file))
+  .on('change', (file) => file.endsWith('.js') && autoArrangeJS(file));
+      }
+      {
+         const chokidar = require('chokidar');
+const { execSync } = require('child_process');
+const fs = require('fs').promises;
+const path = require('path');
+const { ESLint } = require('eslint');
+const prettier = require('prettier');
+const stylelint = require('stylelint');
+const { HTMLHint } = require('htmlhint');
+const simpleImportSort = require('eslint-plugin-simple-import-sort');
+
+const WATCH_DIR = './';
+const IGNORED = /(^|[\/\\])\..|node_modules|dev-superbot\.js|package(-lock)?\.json/;
+const SERPER_API_KEY = process.env.SERPER_API_KEY || ''; // Optional: Add key for live Google Search snippets
+
+// Track installed packages & active file locks
+const installedCache = new Set();
+const processing = new Set();
+
+// Initialize ESLint (Auto-Fixes Syntax, Semicolons, Quotes & Sorts Imports)
+const eslint = new ESLint({
+  fix: true,
+  overrideConfig: {
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+    plugins: { 'simple-import-sort': simpleImportSort },
+    rules: {
+      'simple-import-sort/imports': 'error',
+      'simple-import-sort/exports': 'error',
+      semi: ['error', 'always'],
+      quotes: ['error', 'single'],
+      'no-extra-semi': 'error',
+    },
+  },
+});
+
+// ============================================================================
+// MODULE 1: AUTO-INSTALLER ROBOT (Detects missing npm packages & installs them)
+// ============================================================================
+async function autoInstallDependencies(code) {
+  const pkgRegex = /(?:require\(['"]|from\s+['"])([a-zA-Z0-9@_-]+(?:\/[a-zA-Z0-9_-]+)?)['"]/g;
+  const builtins = new Set(require('module').builtinModules);
+  let match;
+
+  while ((match = pkgRegex.exec(code)) !== null) {
+    const rawPkg = match[1];
+    if (rawPkg.startsWith('.') || rawPkg.startsWith('/')) continue;
+
+    // Extract root package name (e.g., '@scope/pkg/sub' -> '@scope/pkg', 'lodash/fp' -> 'lodash')
+    const pkgName = rawPkg.startsWith('@')
+      ? rawPkg.split('/').slice(0, 2).join('/')
+      : rawPkg.split('/')[0];
+
+    if (builtins.has(pkgName) || builtins.has(`node:${pkgName}`) || installedCache.has(pkgName)) {
+      continue;
+    }
+
+    try {
+      require.resolve(pkgName, { paths: [process.cwd()] });
+      installedCache.add(pkgName);
+    } catch {
+      console.log(`📦 [Installer Robot]: Missing package "${pkgName}" detected. Installing...`);
+      try {
+        execSync(`npm install ${pkgName}`, { stdio: 'inherit' });
+        installedCache.add(pkgName);
+        console.log(`✅ [Installer Robot]: Successfully installed "${pkgName}"!`);
+      } catch (installErr) {
+        console.error(`❌ [Installer Robot]: Failed to install "${pkgName}". Searching Google...`);
+        await searchErrorSolution(`npm install ${pkgName} error`);
+      }
+    }
+  }
+}
+
+// ============================================================================
+// MODULE 2: GOOGLE & STACKOVERFLOW ERROR SEARCHING ROBOT
+// ============================================================================
+async function searchErrorSolution(errorQuery) {
+  const cleanQuery = errorQuery.replace(/[\r\n]+/g, ' ').slice(0, 140);
+  const googleUrl = `https://google.com{encodeURIComponent(cleanQuery)}`;
+
+  console.log(`\n🔍 [Search Robot]: Investigating -> "${cleanQuery}"`);
+  console.log(`   🌐 Direct Google Link: ${googleUrl}`);
+
+  try {
+    // 1. Use Google Search via Serper API if key is configured
+    if (SERPER_API_KEY) {
+      const res = await fetch('https://serper.dev', {
+        method: 'POST',
+        headers: { 'X-API-KEY': SERPER_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ q: cleanQuery, num: 3 }),
+      });
+      const data = await res.json();
+      if (data.organic?.length) {
+        console.log('   💡 Top Google Results:');
+        data.organic.slice(0, 3).forEach((item, i) => {
+          console.log(`      ${i + 1}. ${item.title}\n         ${item.link}\n         "${item.snippet}"`);
+        });
+        return;
+      }
+    }
+
+    // 2. Fallback: Live StackOverflow Search API (No API key required)
+    const soUrl = `https://stackexchange.com{encodeURIComponent(cleanQuery)}&site=stackoverflow`;
+    const soRes = await fetch(soUrl);
+    const soData = await soRes.json();
+
+    if (soData.items?.length) {
+      console.log('   💡 Top StackOverflow Solutions:');
+      soData.items.slice(0, 3).forEach((item, i) => {
+        console.log(`      ${i + 1}. ${item.title} (${item.is_answered ? '✔ Answered' : 'Open'})\n         ${item.link}`);
+      });
+    }
+  } catch (err) {
+    console.warn(`   ⚠️ [Search Robot]: Offline or rate-limited (${err.message})`);
+  }
+}
+
+// ============================================================================
+// MODULE 3: 24/7 CODE AUTO-FIXING & ARRANGING ROBOT (JS, HTML, CSS)
+// ============================================================================
+async function fixAndArrangeFile(filePath) {
+  if (processing.has(filePath)) return;
+  processing.add(filePath);
+
+  try {
+    const ext = path.extname(filePath).toLowerCase();
+    if (!['.js', '.html', '.css'].includes(ext)) return;
+
+    const original = await fs.readFile(filePath, 'utf8');
+    let fixed = original;
+
+    if (ext === '.js') {
+      // Step A: Auto-install any newly imported npm packages
+      await autoInstallDependencies(fixed);
+
+      // Step B: Lint, sort imports, and auto-fix syntax rules
+      const results = await eslint.lintText(fixed, { filePath });
+      if (results[0]?.output) fixed = results[0].output;
+
+      // Step C: If unfixable errors remain, trigger Google Search Robot
+      for (const msg of results[0]?.messages || []) {
+        if (!msg.fix && msg.severity === 2) {
+          console.error(`🚨 [JS Error] ${path.basename(filePath)}:${msg.line} -> ${msg.message}`);
+          await searchErrorSolution(`JavaScript ${msg.message}`);
+        }
+      }
+
+      // Step D: Format cleanly with Prettier
+      fixed = await prettier.format(fixed, {
+        parser: 'babel',
+        semi: true,
+        singleQuote: true,
+        tabWidth: 2,
+      });
+    } else if (ext === '.css') {
+      const result = await stylelint.lint({
+        code: fixed,
+        fix: true,
+        config: { extends: 'stylelint-config-standard' },
+      });
+      if (result.code) fixed = result.code;
+      fixed = await prettier.format(fixed, { parser: 'css' });
+    } else if (ext === '.html') {
+      const hints = HTMLHint.verify(fixed, {
+        'tag-pair': true,
+        'attr-value-double-quotes': true,
+        'id-unique': true,
+      });
+      for (const h of hints) {
+        console.warn(`⚠️ [HTML Issue] ${path.basename(filePath)}:${h.line} -> ${h.message}`);
+      }
+      fixed = await prettier.format(fixed, { parser: 'html' });
+    }
+
+    if (fixed && fixed !== original) {
+      await fs.writeFile(filePath, fixed, 'utf8');
+      console.log(`🤖 [SuperBot Fixed & Arranged]: ${path.basename(filePath)} (${new Date().toLocaleTimeString()})`);
+    }
+  } catch (err) {
+    console.error(`🔥 [Syntax Crash in ${path.basename(filePath)}]: ${err.message.split('\n')[0]}`);
+    await searchErrorSolution(`${path.extname(filePath)} ${err.message.split('\n')[0]}`);
+  } finally {
+    setTimeout(() => processing.delete(filePath), 600);
+  }
+}
+
+// ============================================================================
+// START 24/7 DAEMON WATCHER
+// ============================================================================
+console.log('🚀 DEV-SUPERBOT ONLINE: Auto-Installer + Google Error Searcher + 24/7 Code Fixer');
+
+chokidar
+  .watch(WATCH_DIR, { ignored: IGNORED, persistent: true, ignoreInitial: false })
+  .on('add', (filePath) => fixAndArrangeFile(filePath))
+  .on('change', (filePath) => fixAndArrangeFile(filePath))
+  .on('error', (err) => console.error('Watcher Error:', err));
+
+process.on('uncaughtException', async (err) => {
+  console.error('🛡️ [Runtime Crash Intercepted]:', err.message);
+  await searchErrorSolution(`Node.js ${err.message}`);
+});
+         {                   
     console.log("%cGLOBAL PILGRIM UNIVERSAL BANKING", "color:#e8b64c;font-weight:bold;font-size:14px");
     console.log("v" + VERSION + " · Founder: Olawale Abdul-ganiyu Adeshina (Adegan95)");
   }
